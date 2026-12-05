@@ -44,6 +44,20 @@ export function slot(id = 'slot1', providerId = p1.id, capacity = 1) {
     return { id, providerId, capacity, start, end, capabilities: ['diagnostics'] };
 }
 
+export function timedSlot(id: string, startAt: string, endAt: string, providerId = p1.id, capacity = 1) {
+    return { id, providerId, capacity, start: startAt, end: endAt, capabilities: ['diagnostics'] };
+}
+
+export function reschedule(id: string, slotId: string, extra: Partial<{ minutesHeld: number; reason: string; scope: typeof scope }> = {}) {
+    return {
+        id,
+        slotId,
+        minutesHeld: extra.minutesHeld ?? 120,
+        reason: extra.reason ?? '企业生产排期调整，需要改期',
+        scope: extra.scope ?? scope,
+    };
+}
+
 export function referral(id = 'r1', enterpriseId = e1.id) {
     return {
         id,

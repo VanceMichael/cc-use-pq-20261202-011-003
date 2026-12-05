@@ -4,6 +4,7 @@ import * as catalog from '../providers/catalog.js';
 import * as funding from '../delivery/funding.js';
 import * as work from '../delivery/work.js';
 import * as referrals from './case.js';
+import * as rescheduleFlow from './reschedule.js';
 import type { State } from '../storage/journal.js';
 
 export interface OfferInput {
@@ -99,6 +100,14 @@ export function updateProviderOffers(state: State, provider: catalog.Provider, n
                 released.push(holdKey(record, offer));
             }
         }
+        for (const item of record.reschedules.filter(pending =>
+            pending.status === 'pending' && pending.providerId === provider.id)) {
+            const next = referrals.eligibilityFor(record, provider, state.calendar, item.slotId);
+            if (!next || next.accreditationId !== item.eligibility.accreditationId || item.expiresAt <= now) {
+                rescheduleFlow.cancel(state, record, item, now, 'cancelled', '机构服务资质变更');
+                released.push(rescheduleFlow.rescheduleHoldKey(record, item));
+            }
+        }
     }
     return released.sort();
 }
@@ -110,6 +119,11 @@ export function shutSlot(state: State, id: string, now: Instant, reason: string)
         for (const offer of record.offers.filter(item => item.slotId === id && item.status === 'held')) {
             release(state, record, offer, now, reason);
             released.push(holdKey(record, offer));
+        }
+        for (const item of record.reschedules.filter(pending =>
+            pending.status === 'pending' && pending.slotId === id)) {
+            rescheduleFlow.cancel(state, record, item, now, 'cancelled', reason);
+            released.push(rescheduleFlow.rescheduleHoldKey(record, item));
         }
     }
     return { slot, released: released.sort() };
@@ -131,7 +145,8 @@ export function expire(state: State, now: Instant) {
             referralsClosed.push(record.id);
         }
     }
-    return { offers: offers.sort(), referralsClosed: referralsClosed.sort() };
+    const reschedulesExpired = rescheduleFlow.sweepExpired(state, now);
+    return { offers: offers.sort(), referralsClosed: referralsClosed.sort(), reschedulesExpired };
 }
 
 export function attend(state: State, record: referrals.Case, now: Instant) {
@@ -140,6 +155,9 @@ export function attend(state: State, record: referrals.Case, now: Instant) {
     const slot = calendar.slotById(state.calendar, offer.slotId);
     if (now >= slot.end) {
         conflict('slot_ended', '登记出席须在约定时段内完成');
+    }
+    for (const item of record.reschedules.filter(pending => pending.status === 'pending')) {
+        rescheduleFlow.cancel(state, record, item, now, 'cancelled', '企业已按原安排登记出席，改期协商终止');
     }
     calendar.fulfill(state.calendar, holdKey(record, offer), now);
     referrals.startCase(record);
@@ -154,6 +172,9 @@ export function terminate(state: State, record: referrals.Case, reason: string, 
             }
             break;
         case 'booked':
+            for (const item of record.reschedules.filter(pending => pending.status === 'pending')) {
+                rescheduleFlow.cancel(state, record, item, now, 'cancelled', reason);
+            }
             calendar.release(state.calendar, holdKey(record, referrals.signedOffer(record)), now, reason);
             work.closeWork(work.workById(state.work, record.id), now, reason);
             funding.discard(state.ledger, record.id, now, reason);

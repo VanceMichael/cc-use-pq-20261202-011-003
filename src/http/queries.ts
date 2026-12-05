@@ -95,7 +95,9 @@ export const queries: QueryRoute[] = [
             return Object.values(state.cases)
                 .filter(record => (!district || record.district === district) && (!status || record.status === status)
                     && (actor.role !== 'enterprise' || actor.id === record.enterpriseId)
-                    && (actor.role !== 'provider' || record.offers.some(offer => offer.providerId === actor.id)))
+                    && (actor.role !== 'provider'
+                        || record.offers.some(offer => offer.providerId === actor.id)
+                        || record.reschedules.some(item => item.providerId === actor.id)))
                 .sort((a, b) => b.openedAt.localeCompare(a.openedAt) || a.id.localeCompare(b.id))
                 .map(record => {
                     if (actor.role === 'provider') {

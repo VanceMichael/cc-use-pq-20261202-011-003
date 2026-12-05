@@ -129,6 +129,23 @@ export function offerInput(data: Record<string, unknown>) {
     };
 }
 
+export function rescheduleInput(data: Record<string, unknown>) {
+    return {
+        id: identifier(data.id, '改期编号'),
+        slotId: identifier(data.slotId, '改期目标时段'),
+        minutesHeld: int(data.minutesHeld, '新时段保留分钟数', 1, 20160),
+        reason: text(data.reason, '改期理由', 500),
+        scope: list(data.scope, '改期报价范围', 3, 3, entry => {
+            const line = object(entry);
+            return {
+                stage: choice(line.stage, '报价事项阶段', stageNames),
+                amount: money(line.amount, '阶段报价'),
+                withinHours: int(line.withinHours, '预约后的交付时限（小时）', 1, 720),
+            };
+        }),
+    };
+}
+
 export function programInput(data: Record<string, unknown>) {
     return {
         id: identifier(data.id, '资金计划编号'),

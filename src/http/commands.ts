@@ -6,6 +6,7 @@ import * as funding from '../delivery/funding.js';
 import * as work from '../delivery/work.js';
 import * as referrals from '../referrals/case.js';
 import * as transfers from '../referrals/transfers.js';
+import * as rescheduleFlow from '../referrals/reschedule.js';
 import type { State } from '../storage/journal.js';
 import * as input from './inputs.js';
 
@@ -177,6 +178,44 @@ export const mutations: MutationRoute[] = [
             const record = referral(context);
             owner(context.actor, 'enterprise', record.enterpriseId);
             return transfers.accept(context.state, record, referrals.offerById(record, context.ids[1]), context.now);
+        },
+    },
+    {
+        pattern: /^\/referrals\/([^/]+)\/reschedules$/,
+        operation: 'request_reschedule',
+        run: context => {
+            const record = referral(context);
+            if (context.actor.role !== 'desk') {
+                owner(context.actor, 'enterprise', record.enterpriseId);
+            }
+            return rescheduleFlow.request(context.state, record, input.rescheduleInput(context.body), context.now);
+        },
+    },
+    {
+        pattern: /^\/referrals\/([^/]+)\/reschedules\/([^/]+)\/confirm$/,
+        operation: 'confirm_reschedule',
+        run: context => {
+            const record = referral(context);
+            if (context.actor.role !== 'desk') {
+                owner(context.actor, 'enterprise', record.enterpriseId);
+            }
+            return rescheduleFlow.confirm(
+                context.state, record,
+                referrals.rescheduleById(record, context.ids[1]), context.now);
+        },
+    },
+    {
+        pattern: /^\/referrals\/([^/]+)\/reschedules\/([^/]+)\/decline$/,
+        operation: 'decline_reschedule',
+        run: context => {
+            const record = referral(context);
+            if (context.actor.role !== 'desk') {
+                owner(context.actor, 'enterprise', record.enterpriseId);
+            }
+            return rescheduleFlow.decline(
+                context.state, record,
+                referrals.rescheduleById(record, context.ids[1]), context.now,
+                input.text(context.body.reason, '放弃改期理由', 500));
         },
     },
     {

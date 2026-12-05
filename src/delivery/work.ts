@@ -74,6 +74,26 @@ export function workById(allWork: Record<string, Work>, id: string): Work {
     return allWork[id] ?? missing('work_missing', '找不到履约单，企业应先确认预约');
 }
 
+/**
+ * 改期成功后在同一张履约单上重新计算尚未开始的履约事项期限：
+ * 已经登记或验收的事项保留原期限与凭证，其余事项按新服务开始时间重新计算。
+ */
+export function rebaseWork(work: Work, start: Instant, now: Instant): Work {
+    if (work.status !== 'open') {
+        conflict('work_closed', '已结束的履约单不能随改期重算期限');
+    }
+    work.start = start;
+    for (const stage of work.stages) {
+        if (stage.attempts.length) {
+            continue;
+        }
+        stage.dueAt = addMinutes(start, stage.withinHours * 60);
+    }
+    work.closedAt = undefined;
+    work.closedReason = undefined;
+    return work;
+}
+
 export function latestAttempt(stage: Stage): Attempt | undefined {
     return stage.attempts.at(-1);
 }

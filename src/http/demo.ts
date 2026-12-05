@@ -49,6 +49,10 @@ try {
         id: 'slots-a', providerId: provider.id, start, end: '2026-12-08T11:00:00Z',
         capabilities: ['diagnostics'], capacity: 1,
     });
+    await call(provider, '/slots', {
+        id: 'slots-b', providerId: provider.id, start: '2026-12-08T15:00:00Z', end: '2026-12-08T16:00:00Z',
+        capabilities: ['diagnostics'], capacity: 1,
+    });
     await call(finance, '/funds', { id: 'fund', district: 'north', year: 2026, budget: 10000, enterpriseLimit: 5000 });
     await call(enterprise, '/referrals', {
         id: 'check-production', enterpriseId: enterprise.id, district: 'north', capability: 'diagnostics',
@@ -60,7 +64,16 @@ try {
         scope: stages.map((stage, index) => ({ stage, amount: 1000, withinHours: 24 * (index + 1) })),
     });
     const booking = await call(enterprise, '/referrals/check-production/offers/offer/accept', {});
-    current = start;
+    // 企业发起带承诺的改期：旧预约仍有效，新时段保留到约定期限，随后确认更换正式预约
+    await call(enterprise, '/referrals/check-production/reschedules', {
+        id: 'move-afternoon', slotId: 'slots-b', minutesHeld: 120, reason: '企业上午临时停电，协商改到下午',
+        scope: stages.map((stage, index) => ({ stage, amount: 1000, withinHours: 24 * (index + 1) })),
+    });
+    const moved = await call(enterprise, '/referrals/check-production/reschedules/move-afternoon/confirm', {});
+    if (moved.appointment.slotId !== 'slots-b' || moved.previousAppointment.state !== 'released') {
+        throw new Error('改期后正式预约未正确切换');
+    }
+    current = '2026-12-08T15:00:00.000Z';
     await call(provider, '/referrals/check-production/attend', {});
     for (const stage of stages) {
         await call(provider, '/referrals/check-production/stages/' + stage + '/report', { evidence: stage, note: '完成约定事项' });

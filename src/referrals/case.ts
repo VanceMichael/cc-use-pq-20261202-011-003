@@ -29,10 +29,31 @@ export interface Offer {
     reason?: string;
 }
 
+export type RescheduleStatus = 'pending' | 'confirmed' | 'declined' | 'expired' | 'cancelled' | 'superseded';
+
+export interface Reschedule {
+    id: string;
+    slotId: string;
+    providerId: string;
+    fundingId: string;
+    eligibility: Eligibility;
+    scope: ScopeLine[];
+    quote: number;
+    reason: string;
+    requestedAt: Instant;
+    expiresAt: Instant;
+    previousOfferId: string;
+    previousSlotId: string;
+    status: RescheduleStatus;
+    decidedAt?: Instant;
+    decisionNote?: string;
+}
+
 export interface Case extends RequestInput {
     openedAt: Instant;
     status: 'looking' | 'booked' | 'in_service' | 'ended' | 'cancelled' | 'settled';
     offers: Offer[];
+    reschedules: Reschedule[];
     acceptedOffer?: string;
     finalizedAt?: Instant;
     finalReason?: string;
@@ -48,7 +69,7 @@ export function openCase(cases: Record<string, Case>, input: RequestInput, now: 
     if ((Date.parse(input.openUntil) - Date.parse(input.openFrom)) > 90 * 24 * 60 * 60_000) {
         cap('referral_window_long', '转介服务窗口不可超过九十天');
     }
-    const record: Case = { ...input, openedAt: now, status: 'looking', offers: [] };
+    const record: Case = { ...input, openedAt: now, status: 'looking', offers: [], reschedules: [] };
     cases[record.id] = record;
     return record;
 }
@@ -198,6 +219,32 @@ export function ensureNoOverlap(cases: Record<string, Case>, record: Case, calen
     }
 }
 
+export function rescheduleById(record: Case, id: string): Reschedule {
+    return record.reschedules.find(item => item.id === id)
+        ?? missing('reschedule_missing', '没有查到该改期承诺');
+}
+
+export function pendingReschedule(record: Case, now: Instant): Reschedule | undefined {
+    return record.reschedules.find(item => item.status === 'pending' && item.expiresAt > now);
+}
+
+export function rescheduleIsLive(item: Reschedule, now: Instant): boolean {
+    return item.status === 'pending' && item.expiresAt > now;
+}
+
+export function resolveReschedule(item: Reschedule, status: Exclude<RescheduleStatus, 'pending'>, now: Instant, note: string): void {
+    if (item.status !== 'pending') {
+        conflict('reschedule_not_pending', '该改期承诺已经处理，不能重复办理');
+    }
+    item.status = status;
+    item.decidedAt = now;
+    item.decisionNote = note;
+}
+
+export function rescheduleEffectiveStatus(item: Reschedule, now: Instant): RescheduleStatus {
+    return item.status === 'pending' && item.expiresAt <= now ? 'expired' : item.status;
+}
+
 export function caseStatus(record: Case, now: Instant) {
     return {
         ...record,
@@ -205,6 +252,10 @@ export function caseStatus(record: Case, now: Instant) {
         offers: record.offers.map(offer => ({
             ...offer,
             effectiveStatus: offer.status === 'held' && !offerIsLive(offer, now) ? 'expired' : offer.status,
+        })),
+        reschedules: record.reschedules.map(item => ({
+            ...item,
+            effectiveStatus: rescheduleEffectiveStatus(item, now),
         })),
     };
 }

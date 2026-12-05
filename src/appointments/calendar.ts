@@ -127,6 +127,27 @@ export function release(calendar: Calendar, id: string, now: Instant, reason: st
     hold.releaseReason = reason;
 }
 
+/**
+ * 改期确认时把保留新时段的占位转为正式预约占位，沿用原转介单/邀约的编号规则。
+ * 旧的正式占位由调用方另行释放，保证同一时间两项承诺都可回查。
+ */
+export function convertHold(calendar: Calendar, fromId: string, toId: string, now: Instant): Hold {
+    const hold = holdById(calendar, fromId);
+    if (hold.state !== 'held' || hold.expiresAt <= now) {
+        conflict('hold_not_confirmable', '待确认的新时段保留已失效，需重新发起改期');
+    }
+    if (calendar.holds[toId]) {
+        conflict('hold_exists', '该预约编号已存在占位记录');
+    }
+    delete calendar.holds[fromId];
+    hold.id = toId;
+    hold.state = 'confirmed';
+    hold.changedAt = now;
+    delete hold.releaseReason;
+    calendar.holds[toId] = hold;
+    return hold;
+}
+
 export function fulfill(calendar: Calendar, id: string, now: Instant): void {
     const hold = holdById(calendar, id);
     const slot = slotById(calendar, hold.slotId);

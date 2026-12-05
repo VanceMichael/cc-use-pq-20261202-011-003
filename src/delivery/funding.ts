@@ -27,6 +27,7 @@ export interface Encumbrance {
 export type EntryKind = 'reserve' | 'release' | 'spend';
 export interface Entry {
     key: string;
+    seq: number;
     programId: string;
     enterpriseId: string;
     link: string;
@@ -107,13 +108,14 @@ export function archiveProgram(ledger: Ledger, id: string, now: Instant): Progra
     return program;
 }
 
-function post(ledger: Ledger, record: Encumbrance, kind: EntryKind, amount: number, now: Instant, reason: string) {
+function post(ledger: Ledger, record: Encumbrance, kind: EntryKind, amount: number, now: Instant, reason: string, programId: string = record.programId) {
     if (!amount) {
         return;
     }
     ledger.entries.push({
         key: keyFor(record.id, kind),
-        programId: record.programId,
+        seq: ledger.entries.length + 1,
+        programId,
         enterpriseId: record.enterpriseId,
         link: record.id,
         amount,
@@ -121,6 +123,14 @@ function post(ledger: Ledger, record: Encumbrance, kind: EntryKind, amount: numb
         at: now,
         reason,
     });
+}
+
+export function locateProgram(ledger: Ledger, district: string, year: number): Program {
+    const program = Object.values(ledger.programs).find(item => item.district === district && item.year === year);
+    if (!program || program.archivedAt) {
+        conflict('fund_unavailable', '该服务所属地区和年度没有可用资金计划');
+    }
+    return program;
 }
 
 export function quoteFunding(
@@ -172,6 +182,56 @@ export function reserve(
 
 export function reservedById(ledger: Ledger, id: string): Encumbrance {
     return ledger.encumbrances[id] ?? missing('fund_hold_missing', '没有查到该办理的资金承诺');
+}
+
+/**
+ * 改期确认时的资金重新承诺。
+ * 同一资金计划：费用不变不要求企业重新拥有整笔可用额度；仅对增减差额校验并入账。
+ * 跨资金计划（如跨资金年度）：先按新计划完成占用，成功后才释放旧计划额度，
+ * 任一步失败都抛出且不改账，旧预约的资金承诺继续有效。
+ */
+export function recommit(
+    ledger: Ledger,
+    id: string,
+    nextProgramId: string,
+    nextQuote: number,
+    now: Instant,
+    reason: string,
+): Encumbrance {
+    const record = reservedById(ledger, id);
+    if (record.outcome !== 'reserved') {
+        conflict('fund_already_closed', '资金承诺已经结清或释放，不能随改期重新承诺');
+    }
+    if (nextProgramId === record.programId) {
+        const delta = nextQuote - record.committed;
+        if (delta > 0 && delta > totals(ledger, nextProgramId, record.enterpriseId).available) {
+            conflict('limit_exceeded', '改期后报价增加的差额超出企业或地区可用额度');
+        }
+        if (delta > 0) {
+            post(ledger, record, 'reserve', delta, now, reason);
+        } else if (delta < 0) {
+            post(ledger, record, 'release', -delta, now, reason);
+        }
+        record.quote = nextQuote;
+        record.committed = nextQuote;
+        return record;
+    }
+    const next = programById(ledger, nextProgramId);
+    if (next.archivedAt) {
+        conflict('fund_unavailable', '新时段所属年度的资金计划不可用，原预约继续有效');
+    }
+    if (nextQuote > totals(ledger, next.id, record.enterpriseId).available) {
+        conflict('limit_exceeded', '新资金年度可用额度不足，原预约继续有效');
+    }
+    const previousProgramId = record.programId;
+    const previousCommitted = record.committed;
+    // 先完成新资金计划的占用，入账成功后才释放旧计划额度，保证新承诺失败时旧额度不动。
+    post(ledger, record, 'reserve', nextQuote, now, reason, next.id);
+    post(ledger, record, 'release', previousCommitted, now, reason, previousProgramId);
+    record.programId = next.id;
+    record.quote = nextQuote;
+    record.committed = nextQuote;
+    return record;
 }
 
 export function discard(ledger: Ledger, id: string, now: Instant, reason: string): Encumbrance {
